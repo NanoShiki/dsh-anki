@@ -340,6 +340,8 @@ main[data-page=decks]>.anki-scroll{flex:1;min-height:0;max-height:none}
 .dsh-anki-rating[data-rating="1"]{--rating:#ac303b}.dsh-anki-rating[data-rating="2"]{--rating:#915310}.dsh-anki-rating[data-rating="3"]{--rating:#166748}.dsh-anki-rating[data-rating="4"]{--rating:#285bb0}
 .dsh-anki[data-mode=dark] [data-rating="1"]{--rating:#ff9fa3}.dsh-anki[data-mode=dark] [data-rating="2"]{--rating:#f2c174}.dsh-anki[data-mode=dark] [data-rating="3"]{--rating:#82d6ae}.dsh-anki[data-mode=dark] [data-rating="4"]{--rating:#9cc4ff}
 .dsh-anki .dsh-anki-rating span{color:inherit}.dsh-anki-rating strong{font-size:clamp(14px,1.3vw,20px)}
+.dsh-anki .anki-modal.anki-review-editor{width:min(660px,calc(100vw - 32px))}
+.dsh-anki .anki-review-delete{color:#fff;background:#a63039;border-color:#a63039}
 .dsh-anki .anki-modal{margin:auto;width:min(440px,calc(100vw - 32px));max-height:85vh;overflow:auto;padding:22px;border:1px solid var(--anki-border);border-radius:10px;background:var(--surface);color:var(--anki-ink);box-shadow:0 16px 60px #101d3440}
 .anki-modal::backdrop{background:#101a304d}
 .anki-modal h2{margin:0 0 14px}.anki-modal .dsh-anki-paths{margin-block:12px}
@@ -778,6 +780,28 @@ main[data-page=decks]>.anki-scroll{flex:1;min-height:0;max-height:none}
     function Fields({ names, values, ...props }) {
       return names.map((name) => h(RichField, { key: name, name, value: values[name] || '', ...props }));
     }
+    function ReviewDialog({ action, note, close, save, busy, api, notify, perform, t, local, error }) {
+      const [fields, setFields] = React.useState(note.fields);
+      const [tags, setTags] = React.useState(tagsText(note.tags));
+      const editing = action === 'edit';
+      const title = editing ? t('editNote') : local('删除这张卡片？','Delete this card?');
+      return h(Modal, {label:title, close, className: editing ? 'anki-review-editor' : ''},
+        h('h2',null,title),
+        h('form',{className:'dsh-anki-form',onSubmit:e=>{
+          e.preventDefault();
+          save(editing ? {fields,tags:tagsFrom(tags),expectedModified:note.modified} : {});
+        }},
+          editing ? h(React.Fragment,null,
+            h(Fields,{names:Object.keys(note.fields),values:fields,setValues:setFields,disabled:busy,api,notify,perform,t}),
+            h(Field,{label:t('tags')},h('input',{value:tags,disabled:busy,onChange:e=>setTags(e.target.value)})))
+          : h('p',null,note.cards.length === 1
+            ? local('这是这条笔记的最后一张卡片，删除后笔记也会一并移除。','This is the last card of its note. Deleting it also removes the note.')
+            : local('只删除当前卡片，同一笔记的其他卡片会保留。','Only this card will be deleted. The other cards of this note will be kept.')),
+          error && h('p',{role:'alert'},error),
+          h('div',{className:'dsh-anki-actions'},
+            h('button',{type:'button',disabled:busy,onClick:close},t('deleteCancel')),
+            h('button',{type:'submit',disabled:busy,className:editing?'dsh-anki-primary':'anki-review-delete'},editing?t('save'):local('删除','Delete')))));
+    }
     function syncErrorText(t, code, login = false) {
       const known = {
         AUTH_FAILED: 'syncAuthError', AUTHENTICATION_FAILED: 'syncAuthError', NOT_LOGGED_IN: 'syncAuthError',
@@ -1009,6 +1033,7 @@ main[data-page=decks]>.anki-scroll{flex:1;min-height:0;max-height:none}
       const [syncOpen,setSyncOpen] = React.useState(false);
       const quickSync = React.useRef(null);
       const [sort,setSort] = React.useState('modified');
+      const [reviewDialog,setReviewDialog] = React.useState(null);
       const language = prefs.language || (hostT('decks') === zh.decks ? 'zh' : 'en');
       const t = translate[language] || hostT;
       const theme = themes.find(([color]) => color === prefs.accent) || themes[0];
@@ -1313,6 +1338,39 @@ main[data-page=decks]>.anki-scroll{flex:1;min-height:0;max-height:none}
       const undo = button(t('undo'), () => perform(async () => {
         await api('review.undo', {}); setCard(undefined); setRevealed(null); await syncCounts(); await nextReview(); notify('undoDone');
       }), {disabled:busy || !selectedDeck || status?.undo?.available === false});
+      function openReviewDialog(action) {
+        perform(async () => {
+          const current = await api('notes.get',{noteId:card.noteId});
+          setReviewDialog({action,note:current,token:card.token});
+        });
+      }
+      const reviewModal = card && reviewDialog?.token === card.token && h(ReviewDialog,{
+        ...reviewDialog,busy,api,notify,perform,t,local,error,
+        close:()=>{if (!lock.current) setReviewDialog(null);},
+        save:params=>perform(async()=>{
+          const editing = reviewDialog.action === 'edit';
+          let result;
+          try {
+            result = await api(editing?'review.edit':'review.delete',{...params,token:card.token});
+          } catch (failure) {
+            if (String(failure.code).replace(/^anki\//,'') === 'STALE_TOKEN' && !editing) {
+              setReviewDialog(null); setCard(undefined); setRevealed(null);
+            }
+            throw failure;
+          }
+          setReviewDialog(null);
+          if (sameId(note?.id,card.noteId)) {
+            if (!editing && !dirty && reviewDialog.note.cards.length === 1) setNote(null);
+            else setNoteStale(true);
+          }
+          if (editing) {
+            setCard(result.card); setRevealed(result.revealed);
+            setStatus(await api('status',{})); notify('saved');
+          } else {
+            await syncCounts(); await nextReview();
+          }
+        })
+      });
       const review = h('section', {className:'anki-review-session'},
 
         card ? h(React.Fragment, null,
@@ -1383,11 +1441,11 @@ main[data-page=decks]>.anki-scroll{flex:1;min-height:0;max-height:none}
               ...themes.map(([color,zhName,enName])=>h('option',{key:color,value:color},local(zhName,enName))))),
             segment(t('appearance'),[[h(Glyph,{name:'sun',size:14}),local('日间模式','Light mode'),!dark,()=>preference('mode','light')],[h(Glyph,{name:'moon',size:14}),local('夜间模式','Dark mode'),dark,()=>preference('mode','dark')]]),
             segment(t('language'),[['中','中文',language==='zh',()=>preference('language','zh')],['EN','English',language==='en',()=>preference('language','en')]]))),
-        h('div',{className:'anki-pagehead'},h('div',{className:'anki-row'},h('h1',null,t(titles[tab])),tab==='overview' && h('time',null,new Date().toLocaleDateString(language,{year:'numeric',month:'long',day:'numeric',weekday:'short'}))),h('div',{className:'anki-heading-tools'},tab==='decks' && searchDeck,tab==='decks' && button(t('createDeck'),()=>setDeckControls(deckControls==='create'?'':'create'),{className:'dsh-anki-primary'}),tab==='review' && scope,tab==='review' && undo)),
+        h('div',{className:'anki-pagehead'},h('div',{className:'anki-row'},h('h1',null,t(titles[tab])),tab==='overview' && h('time',null,new Date().toLocaleDateString(language,{year:'numeric',month:'long',day:'numeric',weekday:'short'}))),h('div',{className:'anki-heading-tools'},tab==='decks' && searchDeck,tab==='decks' && button(t('createDeck'),()=>setDeckControls(deckControls==='create'?'':'create'),{className:'dsh-anki-primary'}),tab==='review' && scope,tab==='review' && card && button(local('编辑','Edit'),()=>openReviewDialog('edit')),tab==='review' && card && button(local('删除','Delete'),()=>openReviewDialog('delete')),tab==='review' && undo)),
         !creating && feedback,
           syncState?.pendingFull && h('div', { className: 'dsh-anki-notice', role: 'alert' }, h('span', null, t('syncDecisionBanner')), button(t('syncOpen'), () => setSyncOpen(true), { disabled: false })),
           note && noteStale && h('div',{className:'dsh-anki-notice',role:'alert'},t('syncChanged')),
-        h('main',{'data-page':tab},tab==='decks' && deletePanel,
+        h('main',{'data-page':tab},tab==='decks' && deletePanel,tab==='review' && reviewModal,
           (initializing ? t('loading') : !status ? h(Empty,{title:t('notReady'),description:t('notReadyHint')},h(React.Fragment,null,button(t('retry'),()=>perform(reload)),button(t('syncOpen'),()=>setSyncOpen(true),{disabled:false}))) :
             tab==='overview'?overview:tab==='decks'?decksPage:tab==='add'?add:tab==='browse'?h(React.Fragment,null,scope,browse):review),
               h(SyncPanel, { t, api, account, quickSync, open:()=>setSyncOpen(true), close:()=>setSyncOpen(false), visible: syncOpen,
@@ -1401,7 +1459,8 @@ main[data-page=decks]>.anki-scroll{flex:1;min-height:0;max-height:none}
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'anki-workspace: dictionaries');
         const t = ctx.locale.bind(NS);
         const api = async (action, params = {}) => {
-          const result = await ctx.connection.rpc.call('/api', 'ankiWorkspace/execute', { args: { action, params } });
+          const route = action === 'review.edit' || action === 'review.delete' ? 'ankiWorkspace/reviewAction' : 'ankiWorkspace/execute';
+          const result = await ctx.connection.rpc.call('/api', route, { args: { action, params } });
           if (!result || typeof result.ok !== 'boolean') throw new Error(t('transportError'));
           if (!result.ok) {
             const failure = new Error(typeof result.error === 'string' ? result.error : result.error?.message || t('unknownError'));

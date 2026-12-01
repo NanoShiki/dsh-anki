@@ -71,6 +71,16 @@ class AnkiWorkspace extends TypertRemoteService {
     const principal = this.ctx.invocation?.peer?.principal;
     if (principal && principal.kind !== 'owner') throw new Error('Only the DSH owner may access this private Anki workspace.');
     if (typeof action !== 'string' || !ACTION_SET.has(action)) throw new Error('Unknown Anki workspace action.');
+    return this.runOperation(action, params);
+  }
+
+  async reviewAction(action, params) {
+    if (this.ctx.invocation?.peer?.principal?.kind !== 'owner') throw new RemoteError('anki/OWNER_REQUIRED', 'Only the workspace owner may change a review card.');
+    if (action !== 'review.edit' && action !== 'review.delete') throw new Error('Unknown review operation.');
+    return this.runOperation(action, params);
+  }
+
+  async runOperation(action, params) {
     if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('Anki params must be a JSON object.');
     if (Buffer.byteLength(JSON.stringify(params), 'utf8') > 2 * 1024 * 1024) throw new Error('Anki request exceeds the 2 MiB limit.');
     const release = this.autoSync.beginOperation(action);
@@ -126,7 +136,7 @@ class AnkiWorkspace extends TypertRemoteService {
 }
 
 // Standard decorator initialization expressed in plain JS, without a build step.
-for (const name of ['execute', 'account', 'deckAction']) {
+for (const name of ['execute', 'account', 'deckAction', 'reviewAction']) {
   Remote(AnkiWorkspace.prototype[name], {
     kind: 'method', name, static: false, private: false,
     addInitializer(fn) { initializers.push(fn); },

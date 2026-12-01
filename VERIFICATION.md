@@ -1,3 +1,7 @@
+## Review card management
+
+Regression tests exercise editing before and after reveal, grading the edited card, rejecting stale tokens and conflicting revisions, and deleting one sibling or the last card of a note in an isolated native collection.
+
 ## Overview-only automatic sync
 
 All 87 client and scheduler tests passed locally. The suite covers overview eligibility and invalidation of a pending check on navigation.

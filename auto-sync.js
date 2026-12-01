@@ -1,4 +1,4 @@
-const MUTATIONS = new Set(['decks.create', 'decks.rename', 'decks.delete', 'notes.add', 'notes.update', 'cards.suspend', 'review.answer', 'review.undo', 'import.apkg']);
+const MUTATIONS = new Set(['decks.create', 'decks.rename', 'decks.delete', 'notes.add', 'notes.update', 'cards.suspend', 'review.edit', 'review.delete', 'review.answer', 'review.undo', 'import.apkg']);
 
 /** Host-owned scheduling. Never confirms a full-sync direction or handles credentials. */
 export class AnkiAutoSync {
@@ -52,7 +52,7 @@ export class AnkiAutoSync {
       this.reviewHeld = Boolean(result?.token);
       this.lastActivity = this.now();
     } else if (MUTATIONS.has(action)) {
-      this.reviewHeld = false;
+      this.reviewHeld = action === 'review.edit' && Boolean(result?.card?.token);
       this.lastActivity = this.now();
       this.dueAt = this.now() + this.idleMs;
     } else if (action === 'sync.run' || action === 'sync.cancel') {
