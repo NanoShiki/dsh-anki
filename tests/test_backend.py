@@ -157,6 +157,44 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(tagged["fields"], changed["fields"])
         self.assertEqual(tagged["tags"], ["only-tags"])
 
+    def test_review_edit_preserves_card_and_side(self):
+        note, model, deck = self.basic()
+        call = self.client.request
+        card = call("review.next", {"deckId": deck})
+        for revealed in (False, True):
+            if revealed:
+                call("review.reveal", {"token": card["token"]})
+            label = "edited " + str(revealed)
+            params = {"token": card["token"], "expectedModified": note["modified"],
+                      "fields": {model["fields"][0]: label}, "tags": ["reviewed"]}
+            call("review.edit", dict(params, expectedModified=0), error="CONFLICT")
+            result = call("review.edit", params)
+            call("review.delete", {"token": card["token"]}, error="STALE_TOKEN")
+            card = result["card"]
+            self.assertEqual(card["cardId"], note["cards"][0]["id"])
+            self.assertIn(label, card["question"])
+            self.assertEqual(bool(result["revealed"]), revealed)
+            note = call("notes.get", {"noteId": card["noteId"]})
+            self.assertEqual(note["tags"], ["reviewed"])
+        call("review.answer", {"token": card["token"], "rating": 3})
+
+    def test_review_delete_preserves_sibling_and_removes_last_orphan(self):
+        call = self.client.request
+        model = next(m for m in call("models.list") if m["type"] == 1)
+        note = call("notes.add", {"deckId": 1, "modelId": model["id"],
+                    "fields": {model["fields"][0]: "{{c1::one}} and {{c2::two}}"}})
+        card = call("review.next", {"deckId": 1})
+        call("review.delete", {"token": card["token"]})
+        call("review.delete", {"token": card["token"]}, error="STALE_TOKEN")
+        kept = call("notes.get", {"noteId": note["id"]})["cards"]
+        self.assertEqual(len(kept), 1)
+        self.assertNotEqual(kept[0]["id"], card["cardId"])
+        card = call("review.next", {"deckId": 1})
+        self.assertEqual(card["cardId"], kept[0]["id"])
+        call("review.delete", {"token": card["token"]})
+        self.assertIsNone(call("review.next", {"deckId": 1}))
+        self.assertEqual(call("status")["noteCount"], 0)
+
     def test_cloze_generation_and_suspension(self):
         model = next(m for m in self.client.request("models.list") if m["type"] == 1)
         fields = {model["fields"][0]: "{{c1::one}} and {{c2::two}}"}

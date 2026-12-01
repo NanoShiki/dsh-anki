@@ -104,6 +104,7 @@ PARAMS = {
     "notes.add": {"deckId", "modelId", "fields", "tags"},
     "notes.update": {"noteId", "fields", "tags", "expectedModified"},
     "cards.suspend": {"cardIds", "suspend"}, "review.next": {"deckId"},
+    "review.edit": {"token", "fields", "tags", "expectedModified"}, "review.delete": {"token"},
     "review.reveal": {"token"}, "review.answer": {"token", "rating"},
     "review.undo": set(), "import.apkg": {"filename"},
     "export.apkg": {"deckId", "filename"}, "media.get": {"filename"},
@@ -647,7 +648,7 @@ class Worker:
         card.start_timer()
         token = secrets.token_urlsafe(24)
         output = card.render_output()
-        question = {"token": token, "cardId": card.id, "question": output.question_text,
+        question = {"token": token, "cardId": card.id, "noteId": card.nid, "question": output.question_text,
                     "css": output.css, "deckName": self.col.decks.name(card.did),
                     "remaining": self.remaining(queue)}
         self.current = {"token": token, "card": card, "states": queued.states,
@@ -659,6 +660,26 @@ class Worker:
         if not self.current or not secrets.compare_digest(self.current["token"], token):
             raise RequestError("STALE_TOKEN", "Review token is not current; request the next card")
         return self.current
+
+    def review_edit(self, p):
+        session = self.session(p)
+        card = session["card"]
+        self.notes_update({"noteId": card.nid, "fields": p.get("fields"),
+                           "tags": p.get("tags"), "expectedModified": p.get("expectedModified")})
+        card.load()
+        output = card.render_output()
+        session["token"] = secrets.token_urlsafe(24)
+        session["question"].update(token=session["token"], question=output.question_text, css=output.css,
+                                   remaining=self.remaining(self.col.sched.get_queued_cards()))
+        self.current = session
+        answer = self.review_reveal({"token": session["token"]}) if session["revealed"] else None
+        return {"card": session["question"], "revealed": answer}
+
+    def review_delete(self, p):
+        card = self.session(p)["card"]
+        self.col.remove_cards_and_orphaned_notes([card.id])
+        self.invalidate()
+        return {"deleted": True}
 
     def review_reveal(self, p):
         session = self.session(p)

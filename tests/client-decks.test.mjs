@@ -196,3 +196,27 @@ test('parent containing protected Default deck surfaces localized rejection and 
   await f.mount(); await f.open(); assert.equal(f.panel(), undefined);
   assert.ok(JSON.stringify(f.render()).includes('any deck containing it, cannot be deleted'));
 });
+
+test('review controls cancel without mutation and confirm against the displayed token', async () => {
+  const current = {token:'first',cardId:41,noteId:4,question:'Front'};
+  const f = fixture({handler:({action})=>{
+    if (action === 'review.next') return {ok:true,value:current};
+    if (action === 'notes.get') return {ok:true,value:{id:4,fields:{Front:'Front'},tags:[],cards:[{id:41}],modified:2}};
+    if (action === 'review.edit') return {ok:true,value:{card:{...current,token:'edited'},revealed:null}};
+    if (action === 'review.delete') return {ok:true,value:{deleted:true}};
+  }});
+  await f.mount();
+  const start = f.button('Start reviewing', f.manage());
+  start.props.onClick(); await flush();
+  const dialog = () => flatten(f.render()).find(node=>node.type?.name==='ReviewDialog');
+  f.button('Delete').props.onClick(); await flush();
+  dialog().props.close();
+  assert.equal(dialog(),undefined);
+  assert.equal(f.calls.some(call=>call.action==='review.delete'),false);
+  f.button('Edit').props.onClick(); await flush();
+  await dialog().props.save({fields:{Front:'Updated'},tags:[],expectedModified:2});
+  f.button('Delete').props.onClick(); await flush();
+  await dialog().props.save({});
+  const mutations = f.calls.filter(call=>call.route==='ankiWorkspace/reviewAction');
+  assert.deepEqual(mutations.map(call=>[call.action,call.params.token]),[['review.edit','first'],['review.delete','edited']]);
+});
